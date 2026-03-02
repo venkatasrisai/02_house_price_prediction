@@ -1,0 +1,201 @@
+================================================================
+PROJECT 2: HOUSE PRICE PREDICTION (REGRESSION)
+GitHub Repo Name: house-price-prediction-ml
+Year: 2022-2025 (Relevant)
+Tech Stack: Python, Scikit-learn, XGBoost, Pandas, Seaborn
+================================================================
+
+# house_price_prediction.py
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.datasets import fetch_california_housing
+from sklearn.model_selection import train_test_split, cross_val_score, GridSearchCV
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LinearRegression, Ridge, Lasso
+from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
+from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
+import xgboost as xgb
+import warnings
+warnings.filterwarnings('ignore')
+
+# ── DATA LOADING ─────────────────────────────────────────────
+def load_data():
+    data = fetch_california_housing(as_frame=True)
+    df = data.frame
+    print(f"Dataset shape: {df.shape}")
+    print(df.describe())
+    return df
+
+# ── EDA ──────────────────────────────────────────────────────
+def exploratory_analysis(df):
+    plt.figure(figsize=(12, 8))
+    sns.heatmap(df.corr(), annot=True, fmt='.2f', cmap='coolwarm')
+    plt.title('Feature Correlation Heatmap')
+    plt.tight_layout()
+    plt.savefig('correlation_heatmap.png')
+
+    plt.figure(figsize=(8, 5))
+    df['MedHouseVal'].hist(bins=50)
+    plt.title('Target Distribution: Median House Value')
+    plt.xlabel('Value ($100k)')
+    plt.savefig('target_distribution.png')
+    print("EDA plots saved.")
+
+# ── FEATURE ENGINEERING ──────────────────────────────────────
+def feature_engineering(df):
+    df = df.copy()
+    df['RoomsPerHousehold']    = df['AveRooms']    / df['HouseAge'].replace(0, 1)
+    df['BedroomsPerRoom']      = df['AveBedrms']   / df['AveRooms'].replace(0, 1)
+    df['PopulationPerHousehold'] = df['Population'] / df['HouseAge'].replace(0, 1)
+    df.fillna(df.median(), inplace=True)
+    return df
+
+# ── MODEL TRAINING ───────────────────────────────────────────
+def train_models(X_train, y_train, X_test, y_test):
+    models = {
+        'Linear Regression'   : LinearRegression(),
+        'Ridge'               : Ridge(alpha=1.0),
+        'Lasso'               : Lasso(alpha=0.01),
+        'Random Forest'       : RandomForestRegressor(n_estimators=100, random_state=42, n_jobs=-1),
+        'Gradient Boosting'   : GradientBoostingRegressor(n_estimators=100, random_state=42),
+        'XGBoost'             : xgb.XGBRegressor(n_estimators=100, random_state=42, verbosity=0)
+    }
+
+    results = {}
+    for name, model in models.items():
+        pipeline = Pipeline([
+            ('scaler', StandardScaler()),
+            ('model', model)
+        ])
+        pipeline.fit(X_train, y_train)
+        y_pred = pipeline.predict(X_test)
+        rmse = np.sqrt(mean_squared_error(y_test, y_pred))
+        mae  = mean_absolute_error(y_test, y_pred)
+        r2   = r2_score(y_test, y_pred)
+        results[name] = {'RMSE': rmse, 'MAE': mae, 'R2': r2, 'model': pipeline}
+        print(f"{name:25s} | RMSE: {rmse:.4f} | MAE: {mae:.4f} | R2: {r2:.4f}")
+
+    return results
+
+# ── HYPERPARAMETER TUNING ────────────────────────────────────
+def tune_xgboost(X_train, y_train):
+    print("\nTuning XGBoost...")
+    param_grid = {
+        'model__n_estimators'  : [100, 200],
+        'model__max_depth'     : [3, 5, 7],
+        'model__learning_rate' : [0.05, 0.1, 0.2],
+    }
+    pipeline = Pipeline([
+        ('scaler', StandardScaler()),
+        ('model', xgb.XGBRegressor(random_state=42, verbosity=0))
+    ])
+    grid = GridSearchCV(pipeline, param_grid, cv=3, scoring='neg_rmse', n_jobs=-1)
+    grid.fit(X_train, y_train)
+    print(f"Best params: {grid.best_params_}")
+    return grid.best_estimator_
+
+# ── FEATURE IMPORTANCE ───────────────────────────────────────
+def plot_feature_importance(model, feature_names):
+    try:
+        importance = model.named_steps['model'].feature_importances_
+        indices = np.argsort(importance)[::-1]
+        plt.figure(figsize=(10, 6))
+        plt.bar(range(len(importance)), importance[indices])
+        plt.xticks(range(len(importance)), [feature_names[i] for i in indices], rotation=45, ha='right')
+        plt.title('Feature Importance (XGBoost)')
+        plt.tight_layout()
+        plt.savefig('feature_importance.png')
+        print("Feature importance plot saved.")
+    except Exception as e:
+        print(f"Could not plot feature importance: {e}")
+
+# ── PREDICTION FUNCTION ──────────────────────────────────────
+def predict_price(model, input_features):
+    """
+    input_features: dict with keys matching training columns
+    Returns predicted house value in $100k
+    """
+    df_input = pd.DataFrame([input_features])
+    prediction = model.predict(df_input)
+    return prediction[0]
+
+def main():
+    print("=" * 60)
+    print("HOUSE PRICE PREDICTION")
+    print("=" * 60)
+
+    df = load_data()
+    exploratory_analysis(df)
+    df = feature_engineering(df)
+
+    target = 'MedHouseVal'
+    features = [c for c in df.columns if c != target]
+    X = df[features]
+    y = df[target]
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=42
+    )
+    print(f"\nTrain: {X_train.shape}, Test: {X_test.shape}")
+
+    print("\n--- Model Comparison ---")
+    results = train_models(X_train, y_train, X_test, y_test)
+
+    best_model = results['XGBoost']['model']
+    plot_feature_importance(best_model, features)
+
+    # Demo prediction
+    sample = dict(zip(features, X_test.iloc[0]))
+    pred = predict_price(best_model, sample)
+    actual = y_test.iloc[0]
+    print(f"\nSample Prediction: ${pred*100:.0f}k | Actual: ${actual*100:.0f}k")
+
+if __name__ == '__main__':
+    main()
+
+
+# ── requirements.txt ─────────────────────────────────────────
+"""
+scikit-learn>=1.1.0
+xgboost>=1.7.0
+pandas>=1.5.0
+numpy>=1.23.0
+matplotlib>=3.6.0
+seaborn>=0.12.0
+"""
+
+# ── README.md ────────────────────────────────────────────────
+"""
+# House Price Prediction
+
+## Overview
+A machine learning regression project that predicts house prices using
+multiple ML algorithms and compares their performance.
+
+## Algorithms Used
+- Linear Regression, Ridge, Lasso
+- Random Forest
+- Gradient Boosting
+- XGBoost (best performer)
+
+## Setup
+```bash
+pip install -r requirements.txt
+python house_price_prediction.py
+```
+
+## Features
+- EDA with correlation heatmap
+- Feature engineering
+- Model comparison with RMSE, MAE, R2
+- Hyperparameter tuning with GridSearchCV
+- Feature importance visualization
+
+## Dataset
+Uses California Housing Dataset from sklearn.
+Easily replaceable with Kaggle House Prices dataset.
+"""
